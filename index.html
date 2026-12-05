@@ -36,7 +36,7 @@
   --dark-2: #2f3d2b;
   --card: rgba(249, 255, 247, .78);
   --line: #c3d1b8;
-  --err: #7b9a63;
+  --err: #b3392c;
   --display: "Cinzel", "Cormorant Garamond", Georgia, serif;
   --serif: "Cormorant Garamond", Georgia, serif;
   --black: "Pirata One", "Cormorant Garamond", Georgia, serif;
@@ -179,6 +179,10 @@ fieldset legend { grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }
 .choice { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 4px; background: #fffaf3; cursor: pointer; font-size: 16px; color: var(--ink); font-weight: 400; }
 .choice:has(input:checked) { border-color: var(--gold); background: #e3f6da; }
 .choice input { accent-color: var(--gold); margin: 0; }
+.ferr { color: var(--err); font-size: 14px; min-height: 0; }
+.ferr:empty { display: none; }
+.field.bad input, .field.bad select, .field.bad textarea { border-color: var(--err); box-shadow: 0 0 0 2px rgba(160, 50, 40, .14); }
+.hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
 .error { color: var(--err); font-size: 15px; min-height: 1em; }
 .link { font: inherit; font-size: 15px; background: none; border: 0; color: var(--gold); text-decoration: underline; cursor: pointer; padding: 0; }
 
@@ -583,11 +587,12 @@ fieldset legend { grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }
       <h2>RSVP</h2>
       <p class="sub">Kindly reply by January 1, 2027.</p>
       <form id="rsvp" novalidate>
-        <div class="field"><label for="name">Full name</label><input type="text" id="name" name="name" autocomplete="name"></div>
-        <div class="field"><label for="email">Email</label><input type="email" id="email" name="email" autocomplete="email"></div>
+        <div class="field"><label for="name">Full name</label><input type="text" id="name" name="name" autocomplete="name" maxlength="80" required aria-describedby="e-name"><span class="ferr" id="e-name" role="alert"></span></div>
+        <div class="field"><label for="email">Email</label><input type="email" id="email" name="email" autocomplete="email" maxlength="120" required aria-describedby="e-email"><span class="ferr" id="e-email" role="alert"></span></div>
         <div class="field"><label for="guests">Number of guests (including you)</label>
-          <select id="guests" name="guests"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
-        <div class="field"><label for="note">Dietary needs or a message for the couple</label><textarea id="note" name="note"></textarea></div>
+          <select id="guests" name="guests" required aria-describedby="e-guests"><option>1</option><option>2</option><option>3</option><option>4</option></select><span class="ferr" id="e-guests" role="alert"></span></div>
+        <div class="field"><label for="note">Dietary needs or a message for the couple</label><textarea id="note" name="note" maxlength="500" aria-describedby="e-note"></textarea><span class="ferr" id="e-note" role="alert"></span></div>
+        <div class="hp" aria-hidden="true"><label for="website">Leave this field empty</label><input type="text" id="website" name="website" tabindex="-1" autocomplete="off"></div>
         <p class="error" id="err" role="alert"></p>
         <button class="btn gold" type="submit">Send RSVP</button>
       </form>
@@ -852,13 +857,34 @@ fieldset legend { grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }
   });
 
   /* Styled RSVP form: posts to Google Apps Script (free) and lands in a Google Sheet */
-  var form = $("rsvp"), err = $("err"), sending = false;
+  var form = $("rsvp"), err = $("err"), sending = false, loadedAt = Date.now();
+  form.addEventListener("input", function (e) { var t = e.target, f = t.parentNode; if (f && f.classList.contains("bad")) { f.classList.remove("bad"); var m = $("e-" + t.id); if (m) m.textContent = ""; } });
+  function fakeDone() { $("form-view").hidden = true; $("sent-view").hidden = false; $("sent-title").textContent = "Thank you!"; $("sent-body").textContent = "Your reply has been received."; }
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     if (sending) return;
-    var name = form.name.value.trim(), email = form.email.value.trim();
-    if (!name) { err.textContent = "Enter your full name."; form.name.focus(); return; }
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = "Enter a valid email address."; form.email.focus(); return; }
+    /* Bot checks: honeypot, minimum fill time, one submission per minute */
+    if (form.website.value) { fakeDone(); return; }
+    if (Date.now() - loadedAt < 3000) { err.textContent = "Please take a moment to fill in the form, then try again."; return; }
+    try { var last = +localStorage.getItem("rsvpSentAt") || 0; if (Date.now() - last < 60000) { err.textContent = "Your RSVP was just sent. Please wait a minute before sending another."; return; } } catch (x) {}
+    /* Field validation */
+    var name = form.name.value.replace(/\s+/g, " ").trim(), email = form.email.value.trim().toLowerCase(), note = form.note.value.trim(), g = +form.guests.value;
+    var errs = {};
+    if (!name) errs.name = "Please enter your full name.";
+    else if (name.length < 2) errs.name = "Name is too short.";
+    else if (!/^[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F .,'’-]*$/.test(name)) errs.name = "Use letters only (no numbers or symbols).";
+    if (!email) errs.email = "Please enter your email address.";
+    else if (!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email) || email.length > 120) errs.email = "Enter a valid email, like name@example.com.";
+    if (!(g >= 1 && g <= 4)) errs.guests = "Choose 1 to 4 guests.";
+    if (note.length > 500) errs.note = "Message is too long (500 characters max).";
+    if (/(https?:\/\/|www\.)/i.test(note)) errs.note = "Links are not allowed in the message.";
+    var first = null;
+    ["name", "email", "guests", "note"].forEach(function (k) {
+      var f = $(k).parentNode, m = $("e-" + k);
+      m.textContent = errs[k] || ""; f.classList.toggle("bad", !!errs[k]); $(k).setAttribute("aria-invalid", errs[k] ? "true" : "false");
+      if (errs[k] && !first) first = $(k);
+    });
+    if (first) { err.textContent = "Please fix the highlighted fields."; first.focus(); return; }
     err.textContent = "";
     var btn = form.querySelector("button[type=submit]");
     function done() {
@@ -871,8 +897,8 @@ fieldset legend { grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }
     fetch(APPS_SCRIPT_URL, {
       method: "POST", mode: "no-cors",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ name: name, email: email, attending: "Yes", guests: form.guests.value, note: form.note.value.trim() })
-    }).then(done).catch(function () {
+      body: JSON.stringify({ name: name, email: email, attending: "Yes", guests: form.guests.value, note: note })
+    }).then(function () { try { localStorage.setItem("rsvpSentAt", String(Date.now())); } catch (x) {} done(); }).catch(function () {
       err.textContent = "We could not send your RSVP. Check your connection and try again.";
     }).then(function () { sending = false; btn.textContent = "Send RSVP"; btn.disabled = false; });
   });
